@@ -29,7 +29,8 @@ impl ApiError {
     pub fn is_plan_limit(&self) -> bool { self.status == 402 }
     pub fn is_permission(&self) -> bool { self.status == 403 }
     pub fn is_not_found(&self) -> bool { self.status == 404 }
-    pub fn is_conflict(&self) -> bool { matches!(self.status, 409 | 412 | 423) }
+    pub fn is_conflict(&self) -> bool { matches!(self.status, 409 | 412) }
+    pub fn is_locked(&self) -> bool { self.status == 423 }
     pub fn is_gone(&self) -> bool { self.status == 410 && !self.is_operation_retired() }
     pub fn is_rate_limit(&self) -> bool { self.status == 429 }
     pub fn is_server(&self) -> bool { self.status >= 500 }

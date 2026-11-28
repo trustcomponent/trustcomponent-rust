@@ -69,7 +69,7 @@ async fn sends_key_user_agent_and_metadata_and_decodes_the_widget_token() {
     let result = tc.captcha.get_verification_result(&token(true)).await.unwrap();
     assert_eq!(result.verification_passed, Some(true));
     let request = fake.requests.lock().unwrap()[0].clone();
-    assert!(request.starts_with(&format!("GET /captcha/v2/verifications/{ID}/results?clientFailover=true ")));
+    assert!(request.starts_with(&format!("GET /captcha/v3/verifications/{ID}/results?clientFailover=true ")));
     assert_eq!(header(&request, "authorization"), Some("Bearer ak_test"));
     assert!(header(&request, "user-agent").unwrap().starts_with("trustcomponent-rust/"));
     let metadata: serde_json::Value = serde_json::from_slice(&base64::engine::general_purpose::STANDARD.decode(header(&request, "trustcomponent-sdk").unwrap()).unwrap()).unwrap();
@@ -106,6 +106,15 @@ async fn problem_details_become_typed_errors_with_the_code_of_the_api() {
     let api = error.api().unwrap();
     assert!(api.is_not_found());
     assert_eq!(api.code.as_deref(), Some("validation_result_not_found"));
+}
+
+#[tokio::test]
+async fn a_project_locked_by_trustcomponent_is_its_own_error() {
+    let (tc, _) = start(vec![status(423, vec![], r#"{"status":423,"code":"project_locked","detail":"detail"}"#)]).await;
+    let error = tc.tax_validation.validation_results.get_validation_result(GetValidationResultParams { validation_result_id: ID.parse().unwrap() }).await.unwrap_err();
+    let api = error.api().unwrap();
+    assert!(api.is_locked() && !api.is_conflict());
+    assert_eq!(api.code.as_deref(), Some("project_locked"));
 }
 
 #[tokio::test]

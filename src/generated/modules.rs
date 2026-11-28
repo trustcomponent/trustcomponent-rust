@@ -156,14 +156,26 @@ impl TaxValidationValidationResults {
 
 /// The resources of Platform.
 pub struct PlatformModule {
+    pub projects: PlatformProjects,
     pub events: PlatformEvents,
 }
 
 impl PlatformModule {
     pub(crate) fn new(configuration: Arc<Configuration>) -> Self {
         Self {
+            projects: PlatformProjects { configuration: configuration.clone() },
             events: PlatformEvents { configuration: configuration.clone() },
         }
+    }
+}
+
+pub struct PlatformProjects {
+    configuration: Arc<Configuration>,
+}
+
+impl PlatformProjects {
+    pub async fn get_projects(&self, params: apis::platform_projects_api::GetProjectsParams) -> Result<models::PlatformProjectsPage, Error> {
+        apis::platform_projects_api::get_projects(&self.configuration, params).await.map_err(Error::from)
     }
 }
 
@@ -175,8 +187,14 @@ impl PlatformEvents {
     pub async fn get_events(&self, params: apis::platform_events_api::GetEventsParams) -> Result<models::PlatformEventsPage, Error> {
         apis::platform_events_api::get_events(&self.configuration, params).await.map_err(Error::from)
     }
+    pub async fn get_events_of_agency(&self, params: apis::platform_events_api::GetEventsOfAgencyParams) -> Result<models::PlatformEventsPage, Error> {
+        apis::platform_events_api::get_events_of_agency(&self.configuration, params).await.map_err(Error::from)
+    }
+    pub async fn get_events_of_project(&self, params: apis::platform_events_api::GetEventsOfProjectParams) -> Result<models::PlatformEventsPage, Error> {
+        apis::platform_events_api::get_events_of_project(&self.configuration, params).await.map_err(Error::from)
+    }
 }
 
 /// The SDK version, also sent in the User-Agent.
-pub const VERSION: &str = "0.0.1-beta.2";
-pub(crate) const API_VERSION: &str = "0.0.1-beta.2";
+pub const VERSION: &str = "0.0.1-beta.3";
+pub(crate) const API_VERSION: &str = "0.0.1-beta.3";

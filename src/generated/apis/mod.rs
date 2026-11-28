@@ -125,6 +125,7 @@ pub mod analytics_websites_api;
 pub mod captcha_verifications_api;
 pub mod monitoring_heartbeats_api;
 pub mod platform_events_api;
+pub mod platform_projects_api;
 pub mod tax_validation_schedules_api;
 pub mod tax_validation_validation_results_api;
 pub mod tax_validation_validations_api;

@@ -4,7 +4,7 @@
 use std::time::{Duration, SystemTime};
 
 use base64::Engine;
-use trustcomponent::apis::{analytics_server_events_api as server_events, analytics_websites_api as websites, monitoring_heartbeats_api as heartbeats, platform_events_api as events};
+use trustcomponent::apis::{analytics_server_events_api as server_events, analytics_websites_api as websites, monitoring_heartbeats_api as heartbeats, platform_events_api as events, platform_projects_api as projects_api};
 use trustcomponent::apis::{tax_validation_schedules_api as schedules, tax_validation_validation_results_api as results, tax_validation_validations_api as validations};
 use trustcomponent::{models, Error, TrustComponent};
 
@@ -24,6 +24,14 @@ fn expected(label: &str, e: &trustcomponent::ApiError) -> String {
     format!("{label} as expected (status {}, code {})", e.status, e.code.clone().unwrap_or_else(|| "-".into()))
 }
 
+fn permission_denied<T>(outcome: Result<T, Error>) -> Result<String, Error> {
+    match outcome {
+        Err(Error::Api(e)) if e.is_permission() => Ok(expected("Permission", &e)),
+        Err(e) => Err(e),
+        Ok(_) => Err(Error::Other("expected Permission".into())),
+    }
+}
+
 fn not_found<T>(outcome: Result<T, Error>) -> Result<String, Error> {
     match outcome {
         Err(Error::Api(e)) if e.is_not_found() => Ok(expected("NotFound", &e)),
@@ -32,11 +40,11 @@ fn not_found<T>(outcome: Result<T, Error>) -> Result<String, Error> {
     }
 }
 
-fn rate_limited<T>(outcome: Result<T, Error>) -> Result<String, Error> {
+fn gone<T>(outcome: Result<T, Error>) -> Result<String, Error> {
     match outcome {
-        Err(Error::Api(e)) if e.is_rate_limit() => Ok(expected("RateLimit", &e)),
+        Err(Error::Api(e)) if e.is_gone() => Ok(expected("Gone", &e)),
         Err(e) => Err(e),
-        Ok(_) => Err(Error::Other("expected RateLimit".into())),
+        Ok(_) => Err(Error::Other("expected Gone".into())),
     }
 }
 
@@ -88,6 +96,8 @@ async fn main() {
     let from = iso(now - Duration::from_secs(30 * 86_400));
     let to = iso(now);
     let mut failed = 0;
+    let projects = tc.platform.projects.get_projects(projects_api::GetProjectsParams { page: None, page_size: None }).await.expect("platform.projects.get_projects");
+    let project_id = projects.content[0].id.to_string();
 
     report("captcha.get_verification_result", tc.captcha.get_verification_result(&token).await.and_then(|r| {
         if r.verification_passed != Some(true) {
@@ -95,7 +105,7 @@ async fn main() {
         }
         Ok(format!("passed, verificationId {}, score {:?}", r.verification_id.map(|v| v.to_string()).unwrap_or_default(), r.score))
     }), &mut failed);
-    report("captcha.get_verification_result (second fetch)", rate_limited(tc.captcha.get_verification_result(&token).await), &mut failed);
+    report("captcha.get_verification_result (second fetch)", gone(tc.captcha.get_verification_result(&token).await), &mut failed);
     report("captcha.get_verification_result (malformed token)", token_invalid(tc.captcha.get_verification_result("not-a-token").await), &mut failed);
     let unknown_token = base64::engine::general_purpose::STANDARD.encode(format!(r#"{{"verificationId":"{UNKNOWN}"}}"#));
     report("captcha.get_verification_result (unknown verification)", not_found(tc.captcha.get_verification_result(&unknown_token).await), &mut failed);
@@ -109,7 +119,7 @@ async fn main() {
     report("analytics.server_events.create_server_event_batch", tc.analytics.server_events.create_server_event_batch(server_events::CreateServerEventBatchParams {
         analytics_server_event_batch_create_params: batch,
     }).await.and_then(|r| if r.accepted == 1 { Ok(format!("accepted {}, dropped {}", r.accepted, r.dropped.len())) } else { Err(Error::Other(json(&r, 300))) }), &mut failed);
-    report("analytics.websites.get_websites", tc.analytics.websites.get_websites(websites::GetWebsitesParams { page: None, page_size: None }).await
+    report("analytics.websites.get_websites", tc.analytics.websites.get_websites(websites::GetWebsitesParams { project_id: project_id.clone(), page: None, page_size: None }).await
         .map(|p| format!("{} websites", p.content.len())), &mut failed);
     report("analytics.websites.get_website_stats_overview", tc.analytics.websites.get_website_stats_overview(websites::GetWebsiteStatsOverviewParams {
         website_id: website_id.clone(), from: from.clone(), to: to.clone(), filter: None,
@@ -136,6 +146,7 @@ async fn main() {
     let mut result_id: Option<String> = None;
     for (country_code, raw_value) in [("DE", "DE811569869"), ("AT", "ATU33864707"), ("GB", "GB220430231"), ("CH", "CHE-116.281.710")] {
         let outcome = tc.tax_validation.validations.create_validation(validations::CreateValidationParams {
+            project_id: project_id.clone(),
             tax_validation_validation_create_params: models::TaxValidationValidationCreateParams::new(country_code.into(), raw_value.into()),
         }).await.map(|v| {
             if result_id.is_none() {
@@ -147,6 +158,7 @@ async fn main() {
     }
     let item = |country_code: &str, raw_value: &str| models::TaxValidationValidationCreateParams::new(country_code.into(), raw_value.into());
     report("tax_validation.validations.create_validation_batch", tc.tax_validation.validations.create_validation_batch(validations::CreateValidationBatchParams {
+        project_id: project_id.clone(),
         tax_validation_validation_batch_create_params: models::TaxValidationValidationBatchCreateParams::new(vec![item("DE", "DE811569869"), item("AT", "ATU33864707")]),
     }).await.map(|r| format!("{} validations", r.len())), &mut failed);
     report("tax_validation.validation_results.get_validation_result", match result_id {
@@ -158,6 +170,7 @@ async fn main() {
     }).await), &mut failed);
     report("tax_validation.schedules.create_schedule + delete_schedule", async {
         let s = tc.tax_validation.schedules.create_schedule(schedules::CreateScheduleParams {
+            project_id: project_id.clone(),
             tax_validation_schedule_create_params: models::TaxValidationScheduleCreateParams::new("DE".into(), "DE811569869".into(), models::TaxValidationValidationFrequencyEnum::Monthly),
         }).await?;
         let id = s.schedule_id.to_string();
@@ -165,8 +178,15 @@ async fn main() {
         Ok(format!("created and deleted {id}"))
     }.await, &mut failed);
 
+    report("platform.projects.get_projects", Ok(format!("{} projects, {}: {:?}", projects.total_elements, projects.content[0].name, projects.content[0].modules)), &mut failed);
     report("platform.events.get_events", tc.platform.events.get_events(events::GetEventsParams { from: None, to: None, cursor: None, page: None, page_size: Some(5) }).await
         .map(|p| format!("{} events", p.content.len())), &mut failed);
+    report("platform.events.get_events_of_project", tc.platform.events.get_events_of_project(events::GetEventsOfProjectParams {
+        project_id: project_id.clone(), from: None, to: None, cursor: None, page: None, page_size: Some(5),
+    }).await.map(|p| format!("{} events", p.content.len())), &mut failed);
+    report("platform.events.get_events_of_agency (project key)", permission_denied(tc.platform.events.get_events_of_agency(events::GetEventsOfAgencyParams {
+        agency_id: UNKNOWN.into(), from: None, to: None, cursor: None, page: None, page_size: None,
+    }).await), &mut failed);
     println!("{}", if failed > 0 { format!("{failed} FAILED") } else { "all ok".to_string() });
     std::process::exit(if failed > 0 { 1 } else { 0 });
 }
