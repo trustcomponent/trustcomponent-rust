@@ -67,7 +67,7 @@ fn params() -> GetResultParams { GetResultParams { verification_id: ID.parse().u
 async fn sends_key_user_agent_and_metadata_and_decodes_the_widget_token() {
     let (tc, fake) = start(vec![ok(vec![])]).await;
     let result = tc.captcha.get_verification_result(&token(true)).await.unwrap();
-    assert_eq!(result.verification_passed, Some(true));
+    assert!(result.verification_passed);
     let request = fake.requests.lock().unwrap()[0].clone();
     assert!(request.starts_with(&format!("GET /captcha/v3/verifications/{ID}/results?clientFailover=true ")));
     assert_eq!(header(&request, "authorization"), Some("Bearer ak_test"));

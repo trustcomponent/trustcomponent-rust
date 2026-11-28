@@ -100,10 +100,10 @@ async fn main() {
     let project_id = projects.content[0].id.to_string();
 
     report("captcha.get_verification_result", tc.captcha.get_verification_result(&token).await.and_then(|r| {
-        if r.verification_passed != Some(true) {
+        if !r.verification_passed {
             return Err(Error::Other(format!("not passed: {}", json(&r, 300))));
         }
-        Ok(format!("passed, verificationId {}, score {:?}", r.verification_id.map(|v| v.to_string()).unwrap_or_default(), r.score))
+        Ok(format!("passed, verificationId {}, score {:?}", r.verification_id, r.score))
     }), &mut failed);
     report("captcha.get_verification_result (second fetch)", gone(tc.captcha.get_verification_result(&token).await), &mut failed);
     report("captcha.get_verification_result (malformed token)", token_invalid(tc.captcha.get_verification_result("not-a-token").await), &mut failed);
