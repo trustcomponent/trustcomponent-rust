@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::generated::apis;
+use crate::apis;
 
 /// Every error the SDK returns. Match on it, or ask [`Error::api`] for the answer of the API.
 #[derive(Debug)]
@@ -21,12 +21,14 @@ pub struct ApiError {
     pub status: u16,
     pub code: Option<String>,
     pub detail: Option<String>,
+    /// Seconds the API asks to wait before the next call (`Retry-After` of a 429).
+    pub retry_after_seconds: Option<u64>,
 }
 
 impl ApiError {
     pub fn is_invalid_request(&self) -> bool { self.status == 400 || self.status == 422 }
     pub fn is_authentication(&self) -> bool { self.status == 401 }
-    pub fn is_plan_limit(&self) -> bool { self.status == 402 }
+    pub fn is_payment_required(&self) -> bool { self.status == 402 }
     pub fn is_permission(&self) -> bool { self.status == 403 }
     pub fn is_not_found(&self) -> bool { self.status == 404 }
     pub fn is_conflict(&self) -> bool { matches!(self.status, 409 | 412) }
@@ -37,10 +39,10 @@ impl ApiError {
     /// The operation was switched off after its sunset; a newer SDK calls its successor.
     pub fn is_operation_retired(&self) -> bool { self.status == 410 && self.code.as_deref() == Some("operation_retired") }
 
-    fn of(status: u16, content: &str) -> Self {
+    pub(crate) fn of(status: u16, content: &str, retry_after_seconds: Option<u64>) -> Self {
         let problem: serde_json::Value = serde_json::from_str(content).unwrap_or(serde_json::Value::Null);
         let text = |key: &str| problem.get(key).and_then(|v| v.as_str()).map(str::to_owned);
-        ApiError { status, code: text("code"), detail: text("detail") }
+        ApiError { status, code: text("code"), detail: text("detail"), retry_after_seconds }
     }
 }
 
@@ -56,6 +58,7 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::Api(e) if e.status == 407 => write!(f, "The proxy answered 407 Proxy Authentication Required: check the proxy credentials"),
             Error::Api(e) => {
                 write!(f, "TrustComponent API answered {}", e.status)?;
                 if let Some(code) = &e.code { write!(f, " ({code})")?; }
@@ -75,10 +78,23 @@ impl std::error::Error for Error {}
 impl<T> From<apis::Error<T>> for Error {
     fn from(error: apis::Error<T>) -> Self {
         match error {
-            apis::Error::ResponseError(content) => Error::Api(ApiError::of(content.status.as_u16(), &content.content)),
+            apis::Error::ResponseError(content) => Error::Api(ApiError::of(content.status.as_u16(), &content.content, None)),
+            apis::Error::ReqwestMiddleware(reqwest_middleware::Error::Middleware(e)) if e.downcast_ref::<RateLimited>().is_some() => {
+                Error::Api(e.downcast::<RateLimited>().expect("checked above").0)
+            }
             apis::Error::Reqwest(e) if e.is_connect() || e.is_timeout() => Error::Connection(e.to_string()),
             apis::Error::ReqwestMiddleware(reqwest_middleware::Error::Reqwest(e)) if e.is_connect() || e.is_timeout() => Error::Connection(e.to_string()),
             other => Error::Other(other.to_string()),
         }
     }
 }
+
+/// A final 429 travels as a middleware error, because the generated code keeps no response headers and `Retry-After` would be lost.
+#[derive(Debug)]
+pub(crate) struct RateLimited(pub ApiError);
+
+impl fmt::Display for RateLimited {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "TrustComponent API answered 429") }
+}
+
+impl std::error::Error for RateLimited {}

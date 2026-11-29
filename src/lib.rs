@@ -9,7 +9,11 @@
 
 mod captcha;
 mod error;
-pub mod generated;
+#[allow(unused_imports, clippy::all)]
+pub mod apis;
+#[allow(unused_imports, clippy::all)]
+pub mod models;
+pub mod modules;
 mod middleware;
 
 use std::sync::Arc;
@@ -19,11 +23,14 @@ use base64::Engine;
 
 pub use captcha::{parse_verification_token, VerificationToken};
 pub use error::{ApiError, Error};
-pub use generated::apis;
-pub use generated::models;
-pub use generated::modules::{AnalyticsModule, CaptchaModule, MonitoringModule, PlatformModule, TaxValidationModule, VERSION};
 
-use generated::apis::configuration::Configuration;
+/// Sends the writes made inside `call` with your own Idempotency-Key, e.g. your order number, instead of a new one per call.
+pub async fn with_idempotency_key<F: std::future::Future>(key: impl Into<String>, call: F) -> F::Output {
+    middleware::SCOPED_IDEMPOTENCY_KEY.scope(key.into(), call).await
+}
+pub use modules::{AnalyticsModule, CaptchaModule, MonitoringModule, PlatformModule, TaxValidationModule, VERSION};
+
+use apis::configuration::Configuration;
 use middleware::SdkMiddleware;
 
 /// Entry point of the SDK. One client per application: it holds the connection pool.
@@ -45,7 +52,7 @@ impl TrustComponent {
         TrustComponentBuilder {
             api_key: api_key.trim().to_owned(),
             host: "https://api.trustcomponent.com".to_owned(),
-            timeout: Duration::from_secs(10),
+            timeout: Duration::from_secs(30),
             proxy: None,
             max_retries: 2,
             deprecation_warnings: true,
@@ -85,6 +92,11 @@ impl TrustComponentBuilder {
         if self.api_key.is_empty() {
             return Err(Error::Other("api_key must not be empty".to_owned()));
         }
+        if let Some(integration) = &self.integration {
+            if !is_integration(integration) {
+                return Err(Error::Other("integration must look like name/version, e.g. my-plugin/1.2.0".to_owned()));
+            }
+        }
         let mut http = reqwest::Client::builder().timeout(self.timeout);
         if let Some(proxy) = &self.proxy {
             http = http.proxy(reqwest::Proxy::all(proxy).map_err(|e| Error::Other(e.to_string()))?);
@@ -119,11 +131,20 @@ impl TrustComponentBuilder {
 
 fn sdk_header(integration: Option<&str>) -> String {
     let mut metadata = serde_json::json!({
-        "sdk": "rust", "version": VERSION, "api": generated::modules::API_VERSION,
+        "sdk": "rust", "version": VERSION, "api": modules::API_VERSION,
         "runtime": format!("rust/{}", env!("CARGO_PKG_RUST_VERSION")), "os": std::env::consts::OS,
     });
     if let Some(integration) = integration {
         metadata["integration"] = serde_json::Value::String(integration.to_owned());
     }
     base64::engine::general_purpose::STANDARD.encode(metadata.to_string())
+}
+
+fn is_integration(value: &str) -> bool {
+    let Some((name, version)) = value.split_once('/') else { return false };
+    let name_ok = (1..=50).contains(&name.len())
+        && name.bytes().next().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_' || b == b'-');
+    let version_ok = (1..=32).contains(&version.chars().count()) && !version.chars().any(char::is_whitespace);
+    name_ok && version_ok
 }

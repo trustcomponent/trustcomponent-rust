@@ -1,8 +1,8 @@
 use base64::Engine;
 
-use crate::generated::apis::captcha_verifications_api::GetResultParams;
-use crate::generated::models::CaptchaVerificationResult;
-use crate::generated::modules::CaptchaModule;
+use crate::apis::captcha_verifications_api::GetResultParams;
+use crate::models::CaptchaVerificationResult;
+use crate::modules::CaptchaModule;
 use crate::Error;
 
 /// What the TrustCaptcha widget writes into the form.

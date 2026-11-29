@@ -6,14 +6,16 @@ use tokio::net::TcpListener;
 use trustcomponent::apis::captcha_verifications_api::GetResultParams;
 use trustcomponent::apis::platform_events_api::GetEventsParams;
 use trustcomponent::apis::tax_validation_validation_results_api::GetValidationResultParams;
+use trustcomponent::apis::tax_validation_validations_api::CreateValidationParams;
+use trustcomponent::models::TaxValidationValidationCreateParams;
 use trustcomponent::{Error, TrustComponent};
 
 const ID: &str = "cc2e2d5e-d1ef-4a7f-a7bd-dec5b37df47a";
 const TS: &str = "2020-01-01T13:30:05.941Z";
 
 fn result() -> String {
-    serde_json::json!({"captchaId": ID, "verificationId": ID, "verificationPassed": true, "score": 0.3, "decisionType": "STANDARD", "decisionAction": "ALLOW",
-        "gatewayFailoverActive": false, "riskScoringEnabled": true, "minimalDataModeEnabled": false, "origin": "https://example.com", "ipAddress": "1.2.3.4",
+    serde_json::json!({"captchaId": ID, "verificationId": ID, "isVerificationPassed": true, "score": 0.3, "decisionType": "STANDARD", "decisionAction": "ALLOW",
+        "isGatewayFailoverActive": false, "isRiskScoringEnabled": true, "isMinimalDataModeEnabled": false, "origin": "https://example.com", "ipAddress": "1.2.3.4",
         "countryCode": "DE", "deviceFamily": "Desktop", "operatingSystem": "Linux", "browser": "Firefox", "verificationStartedAt": TS, "verificationFinishedAt": TS,
         "resultExpiresAt": TS, "resultFirstFetchedAt": TS, "resultLastFetchedAt": TS}).to_string()
 }
@@ -67,7 +69,7 @@ fn params() -> GetResultParams { GetResultParams { verification_id: ID.parse().u
 async fn sends_key_user_agent_and_metadata_and_decodes_the_widget_token() {
     let (tc, fake) = start(vec![ok(vec![])]).await;
     let result = tc.captcha.get_verification_result(&token(true)).await.unwrap();
-    assert!(result.verification_passed);
+    assert!(result.is_verification_passed);
     let request = fake.requests.lock().unwrap()[0].clone();
     assert!(request.starts_with(&format!("GET /captcha/v3/verifications/{ID}/results?clientFailover=true ")));
     assert_eq!(header(&request, "authorization"), Some("Bearer ak_test"));
@@ -92,11 +94,47 @@ async fn retries_503_and_429_with_retry_after_then_succeeds() {
 }
 
 #[tokio::test]
+async fn every_write_carries_one_idempotency_key_the_same_on_every_retry_and_a_key_of_the_caller_wins() {
+    let created = serde_json::json!({"validationRequestId": ID, "taxIdentifierId": ID, "status": "PENDING",
+        "input": {"countryCode": "DE", "rawValue": "DE123456789", "scheme": "EU_VAT", "normalizedValue": "DE123456789", "customerMetadata": {}}}).to_string();
+    let created = status(201, vec![], &created);
+    let (tc, fake) = start(vec![status(503, vec![], ""), status(502, vec![], ""), created.clone(), created.clone(), created, ok(vec![])]).await;
+    let create = || tc.tax_validation.validations.create_validation(CreateValidationParams {
+        project_id: ID.to_owned(),
+        tax_validation_validation_create_params: TaxValidationValidationCreateParams::new("DE".to_owned(), "DE123456789".to_owned()),
+    });
+    create().await.unwrap();
+    create().await.unwrap();
+    trustcomponent::with_idempotency_key("order-4711", create()).await.unwrap();
+    tc.captcha.verifications.get_result(params()).await.unwrap();
+    let requests = fake.requests.lock().unwrap();
+    let keys: Vec<Option<&str>> = requests.iter().map(|r| header(r, "Idempotency-Key")).collect();
+    let first = keys[0].unwrap();
+    assert_eq!(uuid::Uuid::parse_str(first).map(|id| id.get_version_num()).ok(), Some(4), "{first}");
+    assert_eq!(&keys[..3], &[Some(first); 3]);
+    assert_ne!(keys[3], Some(first));
+    assert_eq!(keys[4], Some("order-4711"));
+    assert_eq!(keys[5], None);
+}
+
+#[tokio::test]
 async fn a_429_without_retry_after_is_final_and_not_retried() {
     let (tc, fake) = start(vec![status(429, vec![], ""), ok(vec![])]).await;
     let error = tc.captcha.verifications.get_result(params()).await.unwrap_err();
     assert!(error.api().unwrap().is_rate_limit());
     assert_eq!(fake.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_429_that_stays_after_the_retries_names_its_retry_after_and_code() {
+    let limited = || status(429, vec![("Retry-After", "0")], r#"{"status":429,"code":"rate_limited","detail":"detail"}"#);
+    let (tc, fake) = start(vec![limited(), limited(), limited()]).await;
+    let error = tc.captcha.verifications.get_result(params()).await.unwrap_err();
+    let api = error.api().unwrap();
+    assert!(api.is_rate_limit());
+    assert_eq!(api.retry_after_seconds, Some(0));
+    assert_eq!(api.code.as_deref(), Some("rate_limited"));
+    assert_eq!(fake.requests.lock().unwrap().len(), 3);
 }
 
 #[tokio::test]
@@ -134,4 +172,11 @@ async fn a_deprecated_operation_warns_once_a_retired_one_asks_for_an_update() {
     let error = tc.platform.events.get_events(GetEventsParams { from: None, to: None, cursor: None, page: None, page_size: None }).await.unwrap_err();
     assert!(error.api().unwrap().is_operation_retired());
     assert!(error.to_string().contains("Update the TrustComponent SDK"));
+}
+
+#[test]
+fn an_integration_that_is_not_name_slash_version_fails_when_the_client_is_built() {
+    let error = trustcomponent::TrustComponent::builder("ak_test").integration("My Plugin").build().err().expect("must fail");
+    assert!(error.to_string().contains("integration must look like name/version"));
+    assert!(trustcomponent::TrustComponent::builder("ak_test").integration("trustcomponent-wordpress-plugin/1.2.3").build().is_ok());
 }

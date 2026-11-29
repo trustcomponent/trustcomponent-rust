@@ -1,10 +1,10 @@
-//! Same checks, in the same order, as smoke/smoke.ts. Needs TC_API_KEY, TC_SMOKE_WEBSITE_ID, TC_SMOKE_HEARTBEAT (`<serviceId>/<monitorId>`)
+//! Same checks, in the same order, as smoke/smoke.ts. Needs TC_API_KEY, TC_SMOKE_WEBSITE_ID, TC_SMOKE_MONITOR_ID (id of a heartbeat monitor)
 //! and TC_SMOKE_CAPTCHA_TOKEN (a fresh widget token, unused); TC_HOST defaults to the local public gateway.
 //! Run with `cargo run --example smoke`.
 use std::time::{Duration, SystemTime};
 
 use base64::Engine;
-use trustcomponent::apis::{analytics_server_events_api as server_events, analytics_websites_api as websites, monitoring_heartbeats_api as heartbeats, platform_events_api as events, platform_projects_api as projects_api};
+use trustcomponent::apis::{analytics_server_events_api as server_events, analytics_websites_api as websites, monitoring_monitors_api as monitors, platform_events_api as events, platform_projects_api as projects_api};
 use trustcomponent::apis::{tax_validation_schedules_api as schedules, tax_validation_validation_results_api as results, tax_validation_validations_api as validations};
 use trustcomponent::{models, Error, TrustComponent};
 
@@ -89,8 +89,7 @@ async fn main() {
     let host = std::env::var("TC_HOST").unwrap_or_else(|_| "http://localhost:14000".into());
     let tc = TrustComponent::builder(&env("TC_API_KEY")).host(&host).integration("tc-sdk-smoke/1.0").build().unwrap();
     let website_id = env("TC_SMOKE_WEBSITE_ID");
-    let heartbeat = env("TC_SMOKE_HEARTBEAT");
-    let (service_id, monitor_id) = heartbeat.split_once('/').expect("TC_SMOKE_HEARTBEAT must be <serviceId>/<monitorId>");
+    let monitor_id = env("TC_SMOKE_MONITOR_ID");
     let token = env("TC_SMOKE_CAPTCHA_TOKEN");
     let now = SystemTime::now();
     let from = iso(now - Duration::from_secs(30 * 86_400));
@@ -100,7 +99,7 @@ async fn main() {
     let project_id = projects.content[0].id.to_string();
 
     report("captcha.get_verification_result", tc.captcha.get_verification_result(&token).await.and_then(|r| {
-        if !r.verification_passed {
+        if !r.is_verification_passed {
             return Err(Error::Other(format!("not passed: {}", json(&r, 300))));
         }
         Ok(format!("passed, verificationId {}, score {:?}", r.verification_id, r.score))
@@ -136,11 +135,11 @@ async fn main() {
     report("analytics.websites.get_website_realtime", tc.analytics.websites.get_website_realtime(websites::GetWebsiteRealtimeParams { website_id }).await
         .map(|o| json(&o, 100)), &mut failed);
 
-    report("monitoring.heartbeats.ping_heartbeat", tc.monitoring.heartbeats.ping_heartbeat(heartbeats::PingHeartbeatParams {
-        service_id: service_id.into(), monitor_id: monitor_id.into(),
+    report("monitoring.monitors.ping_heartbeat", tc.monitoring.monitors.ping_heartbeat(monitors::PingHeartbeatParams {
+        monitor_id: monitor_id.clone(),
     }).await.map(|_| "pinged".to_string()), &mut failed);
-    report("monitoring.heartbeats.ping_heartbeat (unknown monitor)", not_found(tc.monitoring.heartbeats.ping_heartbeat(heartbeats::PingHeartbeatParams {
-        service_id: UNKNOWN.into(), monitor_id: UNKNOWN.into(),
+    report("monitoring.monitors.ping_heartbeat (unknown monitor)", not_found(tc.monitoring.monitors.ping_heartbeat(monitors::PingHeartbeatParams {
+        monitor_id: UNKNOWN.into(),
     }).await), &mut failed);
 
     let mut result_id: Option<String> = None;
