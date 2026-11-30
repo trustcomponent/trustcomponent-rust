@@ -47,7 +47,8 @@ impl Middleware for SdkMiddleware {
         let is_write = matches!(*request.method(), http::Method::POST | http::Method::PUT | http::Method::PATCH | http::Method::DELETE);
         if is_write && !request.headers().contains_key("Idempotency-Key") {
             let key = SCOPED_IDEMPOTENCY_KEY.try_with(|key| key.clone()).unwrap_or_else(|_| uuid::Uuid::new_v4().to_string());
-            request.headers_mut().insert("Idempotency-Key", key.parse().expect("a uuid is a valid header"));
+            let value = http::HeaderValue::from_str(&key).map_err(|_| reqwest_middleware::Error::middleware(InvalidIdempotencyKey))?;
+            request.headers_mut().insert("Idempotency-Key", value);
         }
         let mut attempt = 0;
         loop {
@@ -58,6 +59,19 @@ impl Middleware for SdkMiddleware {
                         return Err(error);
                     }
                     tokio::time::sleep(backoff(attempt)).await;
+                }
+                Ok(response) if response.status().is_success() => {
+                    self.warn_if_deprecated(&request, &response);
+                    // read here, so a connection lost in the middle of the answer is retried like one lost before it
+                    let mut answer = http::Response::builder().status(response.status()).version(response.version());
+                    if let Some(headers) = answer.headers_mut() {
+                        *headers = response.headers().clone();
+                    }
+                    match response.bytes().await {
+                        Ok(body) => return Ok(answer.body(body).expect("status and headers come from a response").into()),
+                        Err(error) if attempt >= self.max_retries => return Err(error.into()),
+                        Err(_) => tokio::time::sleep(backoff(attempt)).await,
+                    }
                 }
                 Ok(response) => {
                     self.warn_if_deprecated(&request, &response);
@@ -92,6 +106,15 @@ impl SdkMiddleware {
         (self.logger)(&format!("TrustComponent: {operation} is deprecated{sunset}. Update the TrustComponent SDK."));
     }
 }
+
+#[derive(Debug)]
+struct InvalidIdempotencyKey;
+
+impl std::fmt::Display for InvalidIdempotencyKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "the Idempotency-Key must be visible ASCII, e.g. your order number") }
+}
+
+impl std::error::Error for InvalidIdempotencyKey {}
 
 fn backoff(attempt: u32) -> Duration {
     Duration::from_millis((500u64 << attempt).min(8000) + (uuid::Uuid::new_v4().as_u128() % 250) as u64)

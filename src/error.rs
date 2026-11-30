@@ -7,12 +7,38 @@ use crate::apis;
 pub enum Error {
     /// The API answered with an error status.
     Api(ApiError),
-    /// No response arrived: timeout, DNS, connection refused.
-    Connection(String),
+    /// No usable response arrived: timeout, DNS, connection refused, TLS failure, or an answer that is not one of the API
+    /// (e.g. the page of a proxy). The original error is its [`std::error::Error::source`].
+    Connection(ConnectionError),
     /// The string is not a token of the TrustCaptcha widget.
     VerificationTokenInvalid,
-    /// Anything else, e.g. an answer that could not be read.
+    /// Anything else, e.g. a client built with an invalid setting.
     Other(String),
+}
+
+/// Why no usable response arrived; the original error is its [`std::error::Error::source`].
+#[derive(Debug)]
+pub struct ConnectionError {
+    message: String,
+    source: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl ConnectionError {
+    fn not_reachable(source: impl std::error::Error + Send + Sync + 'static) -> Self {
+        ConnectionError { message: format!("TrustComponent API not reachable: {source}"), source: Box::new(source) }
+    }
+
+    fn unreadable(source: impl std::error::Error + Send + Sync + 'static) -> Self {
+        ConnectionError { message: format!("TrustComponent API answer could not be read: {source}"), source: Box::new(source) }
+    }
+}
+
+impl fmt::Display for ConnectionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}", self.message) }
+}
+
+impl std::error::Error for ConnectionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(self.source.as_ref()) }
 }
 
 /// An error answer of the API. `code` is the stable reason the API names.
@@ -66,14 +92,21 @@ impl fmt::Display for Error {
                 if e.is_operation_retired() { write!(f, ". Update the TrustComponent SDK.")?; }
                 Ok(())
             }
-            Error::Connection(m) => write!(f, "TrustComponent API not reachable: {m}"),
+            Error::Connection(e) => write!(f, "{e}"),
             Error::VerificationTokenInvalid => write!(f, "The verification token is not a TrustCaptcha token"),
             Error::Other(m) => write!(f, "{m}"),
         }
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Connection(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 impl<T> From<apis::Error<T>> for Error {
     fn from(error: apis::Error<T>) -> Self {
@@ -82,8 +115,10 @@ impl<T> From<apis::Error<T>> for Error {
             apis::Error::ReqwestMiddleware(reqwest_middleware::Error::Middleware(e)) if e.downcast_ref::<RateLimited>().is_some() => {
                 Error::Api(e.downcast::<RateLimited>().expect("checked above").0)
             }
-            apis::Error::Reqwest(e) if e.is_connect() || e.is_timeout() => Error::Connection(e.to_string()),
-            apis::Error::ReqwestMiddleware(reqwest_middleware::Error::Reqwest(e)) if e.is_connect() || e.is_timeout() => Error::Connection(e.to_string()),
+            apis::Error::Reqwest(e) | apis::Error::ReqwestMiddleware(reqwest_middleware::Error::Reqwest(e)) if e.is_decode() => Error::Connection(ConnectionError::unreadable(e)),
+            apis::Error::Reqwest(e) | apis::Error::ReqwestMiddleware(reqwest_middleware::Error::Reqwest(e)) if !e.is_builder() => Error::Connection(ConnectionError::not_reachable(e)),
+            apis::Error::Serde(e) => Error::Connection(ConnectionError::unreadable(e)),
+            apis::Error::Io(e) => Error::Connection(ConnectionError::unreadable(e)),
             other => Error::Other(other.to_string()),
         }
     }

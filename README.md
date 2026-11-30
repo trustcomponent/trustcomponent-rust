@@ -64,6 +64,7 @@ Every request names the SDK in `User-Agent` and `TrustComponent-Sdk`, together w
 
 Every error is a `trustcomponent::Error` carrying the HTTP status and the stable `code` of the API:
 `Error::Api(ApiError)` with `is_invalid_request`, `is_authentication`, `is_permission`, `is_payment_required`, `is_locked`, `is_not_found`, `is_conflict`, `is_gone`, `is_rate_limit`, `is_server`, `is_operation_retired`; `Error::Connection`, `Error::VerificationTokenInvalid`.
+`Error::Connection` means no usable answer arrived (timeout, DNS, connection refused, TLS failure, or an answer that is not one of the API, e.g. the page of a proxy); the original error is its `source()`.
 
 ```rust
 match tc.captcha.get_verification_result(token).await {

@@ -22,7 +22,7 @@ use std::time::Duration;
 use base64::Engine;
 
 pub use captcha::{parse_verification_token, VerificationToken};
-pub use error::{ApiError, Error};
+pub use error::{ApiError, ConnectionError, Error};
 
 /// Sends the writes made inside `call` with your own Idempotency-Key, e.g. your order number, instead of a new one per call.
 pub async fn with_idempotency_key<F: std::future::Future>(key: impl Into<String>, call: F) -> F::Output {
@@ -84,7 +84,7 @@ impl TrustComponentBuilder {
     pub fn max_retries(mut self, max_retries: u32) -> Self { self.max_retries = max_retries; self }
     /// Logs a warning once per deprecated operation; off for quiet logs.
     pub fn deprecation_warnings(mut self, enabled: bool) -> Self { self.deprecation_warnings = enabled; self }
-    /// Name and version of the plugin or product built on the SDK, e.g. `zola-plugin/1.2.0`.
+    /// Name and version of the plugin or application built on the SDK, e.g. `zola-plugin/1.2.0`.
     pub fn integration(mut self, integration: &str) -> Self { self.integration = Some(integration.to_owned()); self }
     pub fn logger(mut self, logger: impl Fn(&str) + Send + Sync + 'static) -> Self { self.logger = Arc::new(logger); self }
 

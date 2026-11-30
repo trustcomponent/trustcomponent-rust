@@ -180,3 +180,55 @@ fn an_integration_that_is_not_name_slash_version_fails_when_the_client_is_built(
     assert!(error.to_string().contains("integration must look like name/version"));
     assert!(trustcomponent::TrustComponent::builder("ak_test").integration("trustcomponent-wordpress-plugin/1.2.3").build().is_ok());
 }
+
+#[tokio::test]
+async fn a_tls_failure_is_retried_and_then_a_connection_error_with_the_original_as_source() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let accepted = Arc::new(Mutex::new(0));
+    let count = accepted.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            *count.lock().unwrap() += 1;
+            let mut buffer = vec![0u8; 1024];
+            socket.read(&mut buffer).await.ok();
+            socket.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n").await.ok();
+            socket.shutdown().await.ok();
+        }
+    });
+    let tc = TrustComponent::builder("ak_test").host(&format!("https://{address}")).max_retries(1).build().unwrap();
+    let error = tc.captcha.verifications.get_result(params()).await.unwrap_err();
+    assert!(matches!(error, Error::Connection(_)), "{error:?}");
+    assert!(std::error::Error::source(&error).and_then(|e| e.source()).is_some());
+    assert_eq!(*accepted.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn an_unreachable_host_is_a_connection_error() {
+    let address = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+    let tc = TrustComponent::builder("ak_test").host(&format!("http://{address}")).max_retries(0).build().unwrap();
+    let error = tc.captcha.verifications.get_result(params()).await.unwrap_err();
+    assert!(matches!(error, Error::Connection(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_is_a_connection_error_and_not_retried() {
+    let (tc, fake) = start(vec![status(200, vec![], "<html>proxy login</html>"), ok(vec![])]).await;
+    let error = tc.captcha.verifications.get_result(params()).await.unwrap_err();
+    assert!(matches!(error, Error::Connection(_)), "{error:?}");
+    assert!(error.to_string().contains("could not be read"), "{error}");
+    assert_eq!(fake.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_idempotency_key_that_is_no_header_value_is_an_error_and_no_panic() {
+    let (tc, fake) = start(vec![ok(vec![])]).await;
+    let error = trustcomponent::with_idempotency_key("order\n4711", tc.tax_validation.validations.create_validation(CreateValidationParams {
+        project_id: ID.to_owned(),
+        tax_validation_validation_create_params: TaxValidationValidationCreateParams::new("DE".to_owned(), "DE123456789".to_owned()),
+    })).await.unwrap_err();
+    assert!(matches!(error, Error::Other(_)), "{error:?}");
+    assert!(error.to_string().contains("Idempotency-Key"), "{error}");
+    assert_eq!(fake.requests.lock().unwrap().len(), 0);
+}
