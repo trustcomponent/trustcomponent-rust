@@ -183,9 +183,6 @@ pub struct PlatformEvents {
 }
 
 impl PlatformEvents {
-    pub async fn get_events(&self, params: apis::platform_events_api::GetEventsParams) -> Result<models::PlatformEventsPage, Error> {
-        apis::platform_events_api::get_events(&self.configuration, params).await.map_err(Error::from)
-    }
     pub async fn get_events_of_agency(&self, params: apis::platform_events_api::GetEventsOfAgencyParams) -> Result<models::PlatformEventsPage, Error> {
         apis::platform_events_api::get_events_of_agency(&self.configuration, params).await.map_err(Error::from)
     }
@@ -195,5 +192,5 @@ impl PlatformEvents {
 }
 
 /// The SDK version, also sent in the User-Agent.
-pub const VERSION: &str = "0.0.1-beta.6";
-pub(crate) const API_VERSION: &str = "0.0.1-beta.6";
+pub const VERSION: &str = "0.0.1-beta.7";
+pub(crate) const API_VERSION: &str = "0.0.1-beta.7";

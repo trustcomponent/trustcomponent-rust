@@ -4,7 +4,7 @@ use base64::Engine;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use trustcomponent::apis::captcha_verifications_api::GetResultParams;
-use trustcomponent::apis::platform_events_api::GetEventsParams;
+use trustcomponent::apis::platform_projects_api::GetProjectsParams;
 use trustcomponent::apis::tax_validation_validation_results_api::GetValidationResultParams;
 use trustcomponent::apis::tax_validation_validations_api::CreateValidationParams;
 use trustcomponent::models::TaxValidationValidationCreateParams;
@@ -169,7 +169,7 @@ async fn a_deprecated_operation_warns_once_a_retired_one_asks_for_an_update() {
     let warnings = fake.warnings.lock().unwrap().clone();
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("15 Jul 2027"));
-    let error = tc.platform.events.get_events(GetEventsParams { from: None, to: None, cursor: None, page: None, page_size: None }).await.unwrap_err();
+    let error = tc.platform.projects.get_projects(GetProjectsParams { page: None, page_size: None }).await.unwrap_err();
     assert!(error.api().unwrap().is_operation_retired());
     assert!(error.to_string().contains("Update the TrustComponent SDK"));
 }

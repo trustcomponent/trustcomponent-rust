@@ -114,8 +114,9 @@ async fn main() {
     let mut event = models::AnalyticsServerEventBatchEventCreateParams::new(event_id, iso(SystemTime::now()), "sdk_smoke_rust".into(), models::AnalyticsEventCategoryEnum::CustomEvents);
     event.user_id = Some("sdk-smoke".into());
     event.properties = Some([("language".to_string(), "rust".to_string())].into());
-    let batch = models::AnalyticsServerEventBatchCreateParams::new(website_id.parse().expect("TC_SMOKE_WEBSITE_ID must be a uuid"), iso(SystemTime::now()), true, vec![event]);
+    let batch = models::AnalyticsServerEventBatchCreateParams::new(iso(SystemTime::now()), true, vec![event]);
     report("analytics.server_events.create_server_event_batch", tc.analytics.server_events.create_server_event_batch(server_events::CreateServerEventBatchParams {
+        website_id: website_id.clone(),
         analytics_server_event_batch_create_params: batch,
     }).await.and_then(|r| if r.accepted == 1 { Ok(format!("accepted {}, dropped {}", r.accepted, r.dropped.len())) } else { Err(Error::Other(json(&r, 300))) }), &mut failed);
     report("analytics.websites.get_websites", tc.analytics.websites.get_websites(websites::GetWebsitesParams { project_id: project_id.clone(), page: None, page_size: None }).await
@@ -178,8 +179,6 @@ async fn main() {
     }.await, &mut failed);
 
     report("platform.projects.get_projects", Ok(format!("{} projects, {}: {:?}", projects.total_elements, projects.content[0].name, projects.content[0].modules)), &mut failed);
-    report("platform.events.get_events", tc.platform.events.get_events(events::GetEventsParams { from: None, to: None, cursor: None, page: None, page_size: Some(5) }).await
-        .map(|p| format!("{} events", p.content.len())), &mut failed);
     report("platform.events.get_events_of_project", tc.platform.events.get_events_of_project(events::GetEventsOfProjectParams {
         project_id: project_id.clone(), from: None, to: None, cursor: None, page: None, page_size: Some(5),
     }).await.map(|p| format!("{} events", p.content.len())), &mut failed);
