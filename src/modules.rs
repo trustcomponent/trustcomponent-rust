@@ -192,5 +192,5 @@ impl PlatformEvents {
 }
 
 /// The SDK version, also sent in the User-Agent.
-pub const VERSION: &str = "1.0.0-beta.0";
-pub(crate) const API_VERSION: &str = "1.0.0-beta.0";
+pub const VERSION: &str = "1.0.0";
+pub(crate) const API_VERSION: &str = "1.0.0";

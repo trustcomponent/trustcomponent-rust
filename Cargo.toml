@@ -1,6 +1,6 @@
 [package]
 name = "trustcomponent"
-version = "1.0.0-beta.0"
+version = "1.0.0"
 description = "Official TrustComponent SDK for Rust: TrustCaptcha, TrustAnalytics, TrustMonitoring, Trust VAT Checker and the platform API."
 authors = ["Trustcaptcha GmbH <mail@trustcomponent.com>"]
 license = "MIT"
